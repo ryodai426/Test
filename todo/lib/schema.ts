@@ -199,4 +199,16 @@ CREATE TABLE IF NOT EXISTS auth_failures (
   at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS auth_failures_idx ON auth_failures(ip, at);
+
+-- WORK UP との連携（6桁のコードでつなぐ）。1人1つ。token は WORK UP に送る連携トークン
+CREATE TABLE IF NOT EXISTS wu_links (
+  user_id     uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  wu_url      text NOT NULL,
+  token       text NOT NULL,
+  wu_name     text NOT NULL DEFAULT '',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+-- 予定に紐づいた WORK UP のプロセスとタスク
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS wu_step_id uuid;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS wu_job_id uuid;
 `;

@@ -7,6 +7,7 @@ import Icon, { Logo, Scene } from './components/Icon';
 import Emoji, { EmojiText } from './components/Emoji';
 import TodayBrief from './components/TodayBrief';
 import { act, bindStore, changedSince, draftTask, isTmp, P } from './store';
+import { loadWu } from './wu';
 import MemberDots, { MemberFocus, MemberMenu } from './components/Members';
 import { Review, ReviewPrompt } from './components/Review';
 import MemoBoard from './components/MemoBoard';
@@ -126,6 +127,13 @@ export default function App() {
   useEffect(() => {
     bindStore(fn => setState(s => (s ? fn(s) : s)), refreshSoon, () => notify('通信できませんでした。もう一度お試しください'));
   }, [refreshSoon, notify]);
+
+  // WORK UP と連携している人：開いたときに WORK UP のデータを取る。WORK UP で完了したプロセスがあれば、紐づいた予定も完了になるので取り直す
+  const wuOn = !!state?.me?.wu;
+  useEffect(() => {
+    if (!wuOn) return;
+    loadWu(true).then(d => { if (d.synced) refreshSoon(); }).catch(() => {});
+  }, [wuOn, refreshSoon]);
 
   // ---- 起動時 -------------------------------------------------------------
   useEffect(() => {

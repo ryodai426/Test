@@ -7,6 +7,7 @@ import { act, isTmp, tmpId, P } from '../store';
 import { confirmDelete, hasSkippedConfirms, resetSkippedConfirms } from '../confirm';
 import Emoji, { EmojiText } from './Emoji';
 import { sw, isFor, api, fmtJpDate, hhmm, localDateOf, localToday, groupColor, GROUP_COLORS, type Checklist, type Group, type State, type Task } from '../lib';
+import { clearWuCache } from '../wu';
 
 function Sheet({ title, icon, onClose, children, foot, side = true }: { title: string; icon?: string; onClose: () => void; children: React.ReactNode; foot?: React.ReactNode; side?: boolean }) {
   return (
@@ -404,6 +405,8 @@ export function SettingsPanel({ state, onClose, notify, reload, onReview }: {
         </div>
       )}
 
+      <WuSettings state={state} notify={notify} reload={reload} />
+
       <div className="label only-pc">キーボード操作</div>
       <div className="small muted only-pc" style={{ lineHeight: 2 }}>
         <kbd>Tab</kbd>/<kbd>Shift</kbd>+<kbd>Tab</kbd> ボタンを移動　<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> メニューの中で移動　<kbd>Enter</kbd> 押す　<kbd>F6</kbd> エリアを移動　<kbd>Ctrl</kbd>+<kbd>G</kbd> 日付へ移動　<kbd>N</kbd> メモ　<kbd>A</kbd> 予定を追加　<kbd>T</kbd> 今日　<kbd>D</kbd>/<kbd>W</kbd>/<kbd>M</kbd> 日・週・月　<kbd>F1</kbd> 一覧
@@ -424,6 +427,54 @@ export function SettingsPanel({ state, onClose, notify, reload, onReview }: {
         location.reload();
       }}>この端末からログアウト</button>
     </Sheet>
+  );
+}
+
+/**
+ * WORK UP との連携。連携していない人には、押すと開くボタン1つだけ（画面はほぼ変えない）。
+ * WORK UP の「設定 → わすれないYO と連携」に出る6桁と、WORK UP の URL を入れてつなぐ
+ */
+function WuSettings({ state, notify, reload }: { state: State; notify: (m: string) => void; reload: () => Promise<void> | void }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState('');
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const connect = async () => {
+    setErr(''); setBusy(true);
+    try {
+      const r = await api<{ name: string }>('wu/connect', 'POST', { url, code });
+      clearWuCache();
+      notify(`WORK UP（${r.name}さん）と連携しました`);
+      setOpen(false); setCode('');
+      await reload();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const disconnect = async () => {
+    if (!confirm('WORK UP との連携を外しますか？予定とプロセスの紐づけも外れます')) return;
+    await api('wu/disconnect', 'POST').catch(() => {});
+    clearWuCache();
+    notify('WORK UP との連携を外しました');
+    await reload();
+  };
+  if (state.me?.wu) {
+    return (
+      <>
+        <div className="label">WORK UP と連携</div>
+        <div className="li"><span className="grow">連携中</span><button className="btn" onClick={disconnect}>外す</button></div>
+      </>
+    );
+  }
+  if (!open) return <button className="btn block wu-open" onClick={() => setOpen(true)}>WORK UP と連携</button>;
+  return (
+    <>
+      <div className="label">WORK UP と連携</div>
+      <div className="small muted" style={{ marginBottom: 8 }}>WORK UP の「設定 → わすれないYO と連携」に出る6桁を入力</div>
+      <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="WORK UP の URL（例：work-up-xxx.vercel.app）" autoCapitalize="off" />
+      <input type="text" inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} placeholder="6桁のコード" maxLength={6} style={{ marginTop: 8 }} />
+      {err && <div className="small err" style={{ marginTop: 6 }}>{err}</div>}
+      <button className="btn primary block" style={{ marginTop: 8 }} disabled={busy || !url.trim() || code.replace(/\D/g, '').length !== 6} onClick={connect}>つなぐ</button>
+    </>
   );
 }
 

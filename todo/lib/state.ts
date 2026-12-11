@@ -7,7 +7,7 @@ import { q } from './db';
  */
 const STATE_SQL = `
 WITH me AS (
-  SELECT u.id, u.name, u.tz, u.review_skip, s.last_used_at
+  SELECT u.id, u.name, u.tz, u.review_skip, s.last_used_at, EXISTS (SELECT 1 FROM wu_links w WHERE w.user_id = u.id) AS wu
     FROM sessions s JOIN users u ON u.id = s.user_id
    WHERE s.token_hash = $1 AND s.last_used_at > now() - interval '180 days'
 ),
@@ -27,7 +27,7 @@ g AS (
 t AS (
   SELECT t.id, t.user_id, t.group_id, t.status, t.title, t.description, t.kind, t.kind_id, t.assignees, t.starred, t.color,
          to_char(t.date, 'YYYY-MM-DD') AS date, to_char(t.end_date, 'YYYY-MM-DD') AS end_date, t.time, t.duration_min, t.reminders, t.remind_all, t.repeat,
-         t.captured_at, t.detailed_at, t.done_at, t.done_by, t.updated_at, t.created_at, t.date AS sort_date
+         t.captured_at, t.detailed_at, t.done_at, t.done_by, t.updated_at, t.created_at, t.date AS sort_date, t.wu_step_id, t.wu_job_id
     FROM tasks t
    WHERE t.group_id IN (SELECT group_id FROM my_groups)
      AND (t.status = 'ready' OR t.user_id = (SELECT id FROM me))
@@ -43,7 +43,7 @@ cl AS (
    GROUP BY c.id
 )
 SELECT
-  (SELECT json_build_object('id', id, 'name', name, 'tz', tz, 'review_skip', review_skip, 'last_used_at', last_used_at) FROM me) AS me,
+  (SELECT json_build_object('id', id, 'name', name, 'tz', tz, 'review_skip', review_skip, 'last_used_at', last_used_at, 'wu', wu) FROM me) AS me,
   COALESCE((SELECT json_agg(g ORDER BY g.is_personal DESC, g.created_at) FROM g), '[]') AS groups,
   COALESCE((SELECT json_agg(t ORDER BY t.sort_date NULLS LAST, t.time NULLS FIRST, t.created_at) FROM t), '[]') AS tasks,
   COALESCE((SELECT json_agg(json_build_object('task_id', d.task_id, 'occ_date', to_char(d.occ_date, 'YYYY-MM-DD'), 'user_id', d.user_id, 'done_at', d.done_at))
