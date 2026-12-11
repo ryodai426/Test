@@ -5,6 +5,7 @@ import { consumeLinkCode, createSession, currentUser, destroySession, issueLinkC
 import { loadState } from '@/lib/state';
 import { pushEnabled, pushTo, runDueReminders, vapid, vapidProblem } from '@/lib/notify';
 import { KIND_PRESETS, nowIn, titleOr } from '@/lib/time';
+import { cleanWuUrl, clearWu, dateText, uuidOrNull, wuCall, wuLink, wuStep, zonedIso } from '@/lib/wu';
 
 export const dynamic = 'force-dynamic';
 
@@ -208,6 +209,63 @@ route('PATCH', 'me', async ({ body }) => {
   return { ok: true };
 });
 
+// ---- WORK UP との連携（6桁のコードでつなぐ） ---------------------------------
+
+route('POST', 'wu/connect', async ({ body }) => {
+  const u = await requireUser();
+  const url = cleanWuUrl(body.url);
+  if (!url) throw bad('WORK UP の URL を入れてください（例：work-up-xxx.vercel.app）');
+  const code = String(body.code || '').replace(/\D/g, '');
+  if (code.length !== 6) throw bad('6桁のコードを入れてください');
+  let r: { token: string; name: string };
+  try {
+    const res = await fetch(`${url}/api/link/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(8000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.token) throw bad(data.error || 'WORK UP とつながりませんでした。URL とコードを確かめてください');
+    r = data;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw bad('WORK UP とつながりませんでした。URL を確かめてください');
+  }
+  await q(`INSERT INTO wu_links (user_id, wu_url, token, wu_name) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (user_id) DO UPDATE SET wu_url = EXCLUDED.wu_url, token = EXCLUDED.token, wu_name = EXCLUDED.wu_name, created_at = now()`,
+    [u.id, url, r.token, str(r.name, 30)]);
+  return { ok: true, name: r.name };
+});
+
+route('POST', 'wu/disconnect', async () => {
+  const u = await requireUser();
+  const link = await wuLink(u.id);
+  if (link) { try { await wuCall(link, 'link/unlink', {}); } catch { /* WORK UP 側が外れていても、こちらは外す */ } }
+  await q('DELETE FROM wu_links WHERE user_id = $1', [u.id]);
+  await clearWu(u.id);
+  return { ok: true };
+});
+
+/**
+ * WORK UP のタスクとプロセス、おすすめ、紐づいたプロセスの状態を取る。
+ * あわせて、WORK UP で完了したプロセスに紐づいた予定を、こちらでも完了にする（完了の同期：WORK UP → わすれないYO）
+ */
+route('GET', 'wu/data', async ({ url }) => {
+  const u = await requireUser();
+  const link = await wuLink(u.id);
+  if (!link) return { linked: false };
+  const day = url.searchParams.get('today');
+  let d: any;
+  try {
+    d = await wuCall(link, `link/data${day && DATE.test(day) ? `?today=${day}` : ''}`);
+  } catch (e: any) {
+    return { linked: true, error: e?.status === 401 ? 'WORK UP 側で連携が外れています。設定からつなぎ直してください' : 'WORK UP につながりませんでした', name: link.wu_name, jobs: [], suggest: [], links: [] };
+  }
+  let synced = 0;
+  for (const l of d.linked || []) {
+    if (!l.done || !uuidOrNull(l.yo_task_id)) continue;
+    const r = await q("UPDATE tasks SET done_at = now(), done_by = $2 WHERE id = $1 AND user_id = $2 AND wu_step_id = $3 AND done_at IS NULL AND repeat IS NULL RETURNING id", [l.yo_task_id, u.id, l.step_id]);
+    synced += r.length;
+  }
+  return { linked: true, name: d.name || link.wu_name, jobs: d.jobs || [], suggest: d.suggest || [], links: d.linked || [], synced };
+});
+
 // ---- 全データ（画面の表示用） -----------------------------------------------
 
 route('GET', 'state', async ({ url }) => {
@@ -247,15 +305,42 @@ route('POST', 'tasks', async ({ body }) => {
       await q('INSERT INTO task_items (task_id, label, position) VALUES ($1,$2,$3)', [t!.id, label, i]);
     }
   }
+  // WORK UP のプロセスに紐づける（連携している人だけ）。WORK UP には予定の日時を知らせる
+  const wuStepId = uuidOrNull(body.wu_step_id);
+  if (wuStepId && (await wuLink(u.id))) {
+    await q('UPDATE tasks SET wu_step_id = $2, wu_job_id = $3 WHERE id = $1', [t!.id, wuStepId, uuidOrNull(body.wu_job_id)]);
+    const at = f.date ? zonedIso(f.date as string, (f.time as string) || null, u.tz) : null;
+    after(() => wuStep(u.id, { step_id: wuStepId, yo_task_id: t!.id, yo_at: at }));
+  }
   if (!g.is_personal && g.notify_create) await notifyMembers(groupId, u.id, 'created', t!.id, `${u.name}さんが「${titleOr({ title: f.title as string, kind: f.kind as string })}」を設定しました`, null, assignees);
   return t;
 });
 
 route('PATCH', 'tasks/:id', async ({ body, params }) => {
   const u = await requireUser();
-  await patchTask(u, await requireTask(u.id, params[0]), body);
+  const t = await requireTask(u.id, params[0]);
+  await patchTask(u, t, body);
+  await syncWuLink(u, t, body);
   return { ok: true };
 });
+
+/**
+ * WORK UP のプロセスの紐づけを、予定の保存に合わせて直す。
+ * 付け替え・外したら前のプロセスから外し、紐づいていれば予定の日時を知らせる
+ */
+async function syncWuLink(u: User, t: any, body: any) {
+  if (!t.wu_step_id && !('wu_step_id' in body)) return;
+  const next = 'wu_step_id' in body ? uuidOrNull(body.wu_step_id) : t.wu_step_id;
+  if ('wu_step_id' in body) await q('UPDATE tasks SET wu_step_id = $2, wu_job_id = $3 WHERE id = $1', [t.id, next, next ? uuidOrNull(body.wu_job_id) ?? t.wu_job_id : null]);
+  const old = t.wu_step_id as string | null;
+  const row = await one<{ date: unknown; time: string | null }>('SELECT date, time FROM tasks WHERE id = $1', [t.id]);
+  const d = dateText(row?.date);
+  const at = d ? zonedIso(d, row?.time || null, u.tz) : null;
+  after(async () => {
+    if (old && old !== next) await wuStep(u.id, { step_id: old, yo_task_id: null, yo_at: null });
+    if (next) await wuStep(u.id, { step_id: next, yo_task_id: t.id, yo_at: at });
+  });
+}
 
 /** 予定を書き換える（PATCH と、繰り返しの「この日だけ／この日以降」で共通） */
 async function patchTask(u: User, t: any, body: any) {
@@ -364,6 +449,7 @@ route('DELETE', 'tasks/:id', async ({ params }) => {
   const u = await requireUser();
   const t = await requireTask(u.id, params[0]);
   await q('DELETE FROM tasks WHERE id = $1', [t.id]);
+  if (t.wu_step_id) after(() => wuStep(u.id, { step_id: t.wu_step_id, yo_task_id: null, yo_at: null }));
   return { ok: true };
 });
 
@@ -382,6 +468,8 @@ async function setDone(u: User, t: any, day: string | null, done: boolean) {
     if (done) await q('UPDATE tasks SET done_at = now(), done_by = $2 WHERE id = $1', [t.id, u.id]);
     else await q('UPDATE tasks SET done_at = null, done_by = null WHERE id = $1', [t.id]);
   }
+  // WORK UP のプロセスに紐づいた予定：完了・未完了を WORK UP にも反映する（繰り返しの予定は紐づけの対象外）
+  if (t.wu_step_id && !t.repeat) after(() => wuStep(u.id, { step_id: t.wu_step_id, done, actual_min: t.duration_min }));
   if (done && !t.is_personal && t.notify_done) {
     const occ = t.repeat ? day : (t.date ?? nowIn(u.tz).date);
     await notifyMembers(t.group_id, u.id, 'done', t.id, `${u.name}さんが「${titleOr(t)}」を完了しました！`, occ);

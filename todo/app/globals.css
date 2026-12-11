@@ -606,3 +606,18 @@ b, strong { font-weight: var(--w-head); }
 .mmenu-st { display: block; font-size: 12.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mmenu-st.now { color: var(--ink); }
 .btn.memo-done { background: var(--green-pale); gap: 6px; }
+
+/* WORK UP との連携（連携している人だけ） */
+.wu-suggest { display: flex; flex-direction: column; gap: 6px; }
+.wu-slot { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; background: var(--cream); border-radius: 14px; padding: 9px 12px; border-left: 6px solid var(--c); }
+.wu-slot.on { box-shadow: inset 0 0 0 2px var(--green); }
+.wu-when { font-size: 12px; color: var(--sub); font-weight: 700; }
+.wu-what { grid-column: 1; font-size: 14px; line-height: 1.4; }
+.wu-tag { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 11px; font-weight: 700; background: #FF705D; color: #fff; border-radius: 999px; padding: 2px 8px; }
+.wu-link { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.wu-pct { margin-left: auto; font-size: 12px; font-weight: 700; color: #1E7FC9; }
+.wu-job { margin-top: 12px; border-left: 5px solid var(--c); padding-left: 10px; }
+.wu-job-title { display: flex; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.wu-pick { display: flex; justify-content: space-between; width: 100%; text-align: left; background: var(--cream); border-radius: 10px; padding: 9px 11px; margin-top: 4px; font-size: 14px; }
+.wu-pick.on { box-shadow: inset 0 0 0 2px var(--green); }
+.wu-open { margin-top: 18px; }

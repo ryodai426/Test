@@ -5,7 +5,8 @@ import { addDays, daysBetween, KIND_PRESETS, titleOr, REMINDER_CHOICES, REMINDER
 import Icon from './Icon';
 import Emoji from './Emoji';
 import { act, draftTask, P } from '../store';
-import { api, groupColor, hhmm, localToday, memberColor, type State, type Task } from '../lib';
+import { api, fmtJpDate, groupColor, hhmm, localToday, memberColor, type State, type Task } from '../lib';
+import { fitSlots, useWu, type Slot } from '../wu';
 
 export type EditorInit = { task?: Task; day?: string; time?: string; groupId?: string; kind?: string; occDay?: string; title?: string; assignees?: string[]; detail?: boolean; duration?: number };
 
@@ -63,6 +64,24 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
   const [itemText, setItemText] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  // WORK UP との連携（連携している人だけ）：紐づけるプロセスと、おすすめのスケジュール
+  const linked = !!state.me?.wu;
+  const wu = useWu(linked);
+  const [wuStepId, setWuStepId] = useState<string | null>(t?.wu_step_id || null);
+  const [wuJobId, setWuJobId] = useState<string | null>(t?.wu_job_id || null);
+  const [pickWu, setPickWu] = useState(false);
+  const wuInfo = (() => {
+    if (!wuStepId || !wu) return null;
+    for (const j of wu.jobs) { const st = j.steps.find(x => x.id === wuStepId); if (st) return { label: st.label, job: j.title, pct: j.pct, color: j.color }; }
+    const l = wu.links.find(x => x.step_id === wuStepId);
+    return l ? { label: l.label, job: l.job_title, pct: l.pct, color: l.job_color } : null;
+  })();
+  const slots: Slot[] = linked && !t && wu ? fitSlots(state, wu.suggest) : [];
+  const applySlot = (sl: Slot) => {
+    setTitle(`${sl.s.label}・${sl.s.job_title}`);
+    setDate(sl.day); setTime(sl.start); setDuration(sl.s.minutes);
+    setWuStepId(sl.s.step_id); setWuJobId(sl.s.job_id);
+  };
 
   const group = state.groups.find(g => g.id === groupId);
   const items = t ? state.items.filter(i => i.task_id === t.id) : [];
@@ -130,6 +149,7 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
       duration_min: duration, reminders: time && !multi ? reminders.filter(r => REMINDER_CHOICES.includes(r)) : [], remind_all: assignees === null && remindAll,
       ...(group && !group.is_personal ? { assignees: assignees === null ? 'all' : assignees } : {}),
       repeat: date && !multi ? repeat : null,
+      ...(linked ? { wu_step_id: wuStepId, wu_job_id: wuStepId ? wuJobId : null } : {}),
     };
     // 画面を先に書き換えて閉じる。送信は裏で
     const shared = !!group && !group.is_personal;
@@ -137,6 +157,7 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
       group_id: groupId, title, description, kind: kindId ? 'general' : kind, kind_id: kindId, color,
       date: body.date, end_date: body.end_date, time: body.time, duration_min: duration, reminders: body.reminders, remind_all: body.remind_all,
       repeat: body.repeat, starred, assignees: shared ? assignees : null,
+      ...(linked ? { wu_step_id: wuStepId, wu_job_id: wuStepId ? wuJobId : null } : {}),
     };
     onSaved(isDraft ? 'メモを予定にしました' : t ? '保存しました' : '追加しました');
     if (t && isRepeat && scope && scope !== 'all') {
@@ -251,8 +272,55 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
             </label>
           )}
 
+          {slots.length > 0 && (
+            // WORK UP のおすすめ：優先度の高いプロセスを、空き時間に当てはめて3つまで。押すとそのまま入る
+            <div className="wu-suggest">
+              <div className="label">WORK UP のおすすめ</div>
+              {slots.map(sl => (
+                <button key={sl.s.step_id} className={'wu-slot' + (wuStepId === sl.s.step_id ? ' on' : '')} style={{ ['--c' as string]: sl.s.color }} onClick={() => applySlot(sl)}>
+                  <span className="wu-when">{fmtJpDate(sl.day)} {sl.start}〜{sl.end}</span>
+                  <span className="wu-what"><b>{sl.s.label}</b>・{sl.s.job_title}</span>
+                  {(sl.s.urgency === 'urgent' || sl.s.important) && <span className="wu-tag">{sl.s.urgency === 'urgent' ? '急ぎ' : '重要'}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="label">タイトル</div>
-          <input type="text" value={title} onChange={e => setTitle(e.target.value)} autoFocus={!t} maxLength={120} aria-label="タイトル" />
+          <input type="text" value={title} onChange={e => setTitle(e.target.value)} autoFocus={!t && slots.length === 0} maxLength={120} aria-label="タイトル" />
+
+          {linked && (
+            <>
+              <div className="label">WORK UP のプロセス</div>
+              <button className="wu-link" onClick={() => setPickWu(true)}>
+                {wuStepId ? (wuInfo ? <><b>{wuInfo.label}</b>・{wuInfo.job}<span className="wu-pct">{wuInfo.pct}%</span></> : '紐づけ中') : <span className="muted">なし・押して選ぶ</span>}
+              </button>
+              {wu?.error && <div className="small err">{wu.error}</div>}
+            </>
+          )}
+          {pickWu && wu && (
+            <div className="overlay" onClick={() => setPickWu(false)}>
+              <div className="sheet" onClick={e => e.stopPropagation()}>
+                <div className="sheet-head"><h3>WORK UP のプロセス</h3><button className="icon-btn" onClick={() => setPickWu(false)} aria-label="閉じる"><Icon name="close" size={20} /></button></div>
+                <div className="sheet-body">
+                  <button className={'wu-pick' + (!wuStepId ? ' on' : '')} onClick={() => { setWuStepId(null); setWuJobId(null); setPickWu(false); }}>なし</button>
+                  {wu.jobs.map(j => (
+                    <div key={j.id} className="wu-job" style={{ ['--c' as string]: j.color }}>
+                      <div className="wu-job-title">{j.title}<span className="wu-pct">{j.pct}%</span></div>
+                      {j.steps.filter(x => !x.wait).map(st => (
+                        <button key={st.id} className={'wu-pick' + (wuStepId === st.id ? ' on' : '')} onClick={() => {
+                          setWuStepId(st.id); setWuJobId(j.id); setPickWu(false);
+                          if (!title.trim()) setTitle(`${st.label}・${j.title}`);
+                          if (!t) setDuration(Math.max(15, Math.ceil(st.minutes / 15) * 15));
+                        }}>{st.label}<span className="muted small">{st.minutes}分</span></button>
+                      ))}
+                    </div>
+                  ))}
+                  {wu.jobs.length === 0 && <div className="muted small">進めているタスクはありません</div>}
+                </div>
+              </div>
+            </div>
+          )}
 
           {!showSettings && (
             <>
