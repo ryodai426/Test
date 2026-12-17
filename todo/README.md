@@ -19,19 +19,21 @@
    - `CRON_SECRET`（長いランダム文字列）
 5. 環境変数を入れたら Redeploy
 
-### 時間どおりの通知を動かす（10分おきの呼び出し）
+### 時間どおりの通知を動かす（毎分の呼び出し）
 
 会議の30分前・未記入メモなどの通知は、サーバーが **`/api/cron` を呼ばれたとき** にまとめて送ります。
-リアルタイムでなくてよいので、**10分おき** に呼びます（通知は最大10分ほど遅れて届きます）。
+**毎分** 呼びます（通知は最大1分ほど遅れて届きます）。「5分前」の通知を時間どおりに届けるため、10分おきから変えました。
 Vercel の Hobby プランの Cron は1日1回までなので、無料の外部サービスを使います。
 
 1. **Upstash Redis を追加する（Neon の無料枠を守るため。おすすめ）**
-   - Vercel のプロジェクト → Storage → Create Database → Upstash（Redis）→ 無料プランで作って、このプロジェクトにつなぐ → Redeploy
+   - Vercel のプロジェクト → Storage → Create Storage → **Upstash** の中の **Upstash for Redis**（赤い丸のアイコン）→ 無料プランで作って、このプロジェクトにつなぐ → Redeploy
+   - 一覧のすぐ上にある「Redis」（Redis 社のサービス）は別物で、使えません
+   - つなぐときに「REDIS_URL がもうある」と出たら、Connection Name に `UPSTASH` と入れる（変数の名前の頭に UPSTASH が付き、そのまま読み取れる）
    - 「次に通知を送る時刻」をここに置き、呼び出しのたびにデータベースを起こさずに済みます（時刻が来たときだけデータベースを見る）
    - なくても動きますが、その場合は呼び出しのたびにデータベースが起き、Neon の無料枠（月100 CU時間）を使い切る恐れがあります
 2. [cron-job.org](https://cron-job.org) などで、次の設定のジョブを作る
    - URL：`https://<あなたのドメイン>/api/cron`
-   - 間隔：10分おき（Every 10 minutes）
+   - 間隔：毎分（Every minute）
    - ヘッダー：`Authorization: Bearer <CRON_SECRET>`
 3. `/api/health` の「通知の時刻の保存場所（Upstash Redis）」が OK になっていることを確かめる
 
