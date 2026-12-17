@@ -48,11 +48,18 @@ export const pushEnabled = () => vapidProblem() === null;
 
 type Payload = { title: string; body: string; url?: string; tag?: string; confirm?: { taskId: string; day: string } };
 
-/** その人の全端末（スマホ・PC）にプッシュ通知を送る */
-export async function pushTo(userId: string, p: Payload, errors?: string[]): Promise<number> {
+/**
+ * スマホの端末か。登録したときのブラウザで決める（push_subscriptions.mobile）。
+ * 前に登録して分からない端末は、iPhone の通知の送り先（web.push.apple.com）ならスマホとみなす
+ */
+const isMobileSub = (s: { endpoint: string; mobile: boolean | null }) => s.mobile ?? s.endpoint.includes('web.push.apple.com');
+
+/** その人の全端末（スマホ・PC）にプッシュ通知を送る。pcOnly ならパソコンだけ（メモ・振り返りなど、スマホには要らない通知） */
+export async function pushTo(userId: string, p: Payload, errors?: string[], opts: { pcOnly?: boolean } = {}): Promise<number> {
   if (!pushEnabled()) return 0;
-  const subs = await q<{ endpoint: string; p256dh: string; auth: string }>(
-    'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [userId]);
+  const all = await q<{ endpoint: string; p256dh: string; auth: string; mobile: boolean | null }>(
+    'SELECT endpoint, p256dh, auth, mobile FROM push_subscriptions WHERE user_id = $1', [userId]);
+  const subs = opts.pcOnly ? all.filter(s => !isMobileSub(s)) : all;
   if (!subs.length) return 0;
   const { sendNotification } = await import('web-push'); // 通知を送るときだけ読み込む
   let sent = 0;
@@ -88,7 +95,7 @@ async function claim(key: string): Promise<boolean> {
 }
 
 /**
- * 通知は「数分おき」にまとめて送る（今は10分おきの呼び出しを想定。リアルタイムである必要はない）。
+ * 通知は「毎分」の呼び出しでまとめて送る（2026-12-17 に10分おきから変更。5分前の通知を時間どおりに届けるため）。
  * 呼び出しが遅れたり1回抜けたりしても送れるように、鳴らす時刻を過ぎて WINDOW 以内なら送る。
  */
 export const WINDOW = 30 * 60000;
@@ -142,7 +149,7 @@ async function collect(now: number): Promise<Due[]> {
               : t.remind_all ? (await q<{ user_id: string }>('SELECT user_id FROM memberships WHERE group_id = $1', [t.group_id])).map(m => m.user_id)
               : [t.user_id];
             let n = 0;
-            for (const uid of to) n += await pushTo(uid, { title: '⏰ リマインド', body: reminderMessage(t.title, r.key, t.time), url: `/?date=${day}`, tag: `task-${t.id}-${day}` });
+            for (const uid of to) n += await pushTo(uid, { title: 'リマインド', body: reminderMessage(t.title, r.key, t.time), url: `/?date=${day}`, tag: `task-${t.id}-${day}` });
             return n;
           },
         });
@@ -150,39 +157,7 @@ async function collect(now: number): Promise<Due[]> {
     }
   }
 
-  // ② 終わる時間から30分たっても完了になっていない予定に「完了しましたか？」
-  //    聞く相手：表示する人／共通なら作った人。「まだ」なら15分後にもう一度、「保留」ならもう聞かない
-  const followups = await q<{ task_id: string; occ_date: string; state: string; snooze_count: number; next_at: Date | null }>(
-    `SELECT task_id, to_char(occ_date, 'YYYY-MM-DD') AS occ_date, state, snooze_count, next_at FROM task_followups WHERE occ_date >= current_date - 1`);
-  const fmap = new Map(followups.map(f => [f.task_id + '|' + f.occ_date, f]));
-  for (const t of tasks) {
-    if (t.kind === 'shopping') continue;
-    const today = nowIn(t.tz, new Date(now)).date;
-    for (const day of [addDays(today, -1), today]) {
-      if (!occursOn(t, day)) continue;
-      const end = addMinutes(t.time, Math.max(20, t.duration_min || 60));
-      if (!end) continue; // 日をまたぐ予定は対象外
-      const f = fmap.get(t.id + '|' + day);
-      if (f?.state === 'held') continue;
-      const first = zonedToUtc(day, end, t.tz) + 30 * 60000;
-      const at = f ? (f.next_at ? new Date(f.next_at).getTime() : 0) : first;
-      if (!at || !near(at)) continue;
-      out.push({
-        at, key: `confirm:${t.id}:${day}:${f?.snooze_count || 0}`,
-        fire: async () => {
-          if (await isDone(t, day)) return 0;
-          let n = 0;
-          for (const uid of t.assignees?.length ? t.assignees : [t.user_id]) {
-            n += await pushTo(uid, {
-              title: '✅ 完了しましたか？', body: `「${t.title}」（${t.time}〜）`,
-              url: `/?confirm=${t.id}&day=${day}`, tag: `confirm-${t.id}-${day}`, confirm: { taskId: t.id, day },
-            });
-          }
-          return n;
-        },
-      });
-    }
-  }
+  // ② 「完了しましたか？」の通知は送らない（2026-12-17 本人：これからやる予定の通知だけにする）
 
   // ③ 何も書かずに保存したメモ（2分→5分→10分）。数分おきの送信なので、まとめて届いたときは一番新しい1通だけ送る
   const drafts = await q<{ id: string; user_id: string; title: string; captured_at: Date }>(
@@ -197,7 +172,7 @@ async function collect(now: number): Promise<Due[]> {
         fire: async () => {
           const later = DRAFT_STEPS[i + 1];
           if (later && new Date(d.captured_at).getTime() + later.min * 60000 <= now) return 0; // もっと新しい1通を送る
-          return pushTo(d.user_id, { title: '📋 未記入のメモ', body: step.text(d.title), url: `/?edit=${d.id}`, tag: `draft-${d.id}` });
+          return pushTo(d.user_id, { title: '未記入のメモ', body: step.text(d.title), url: `/?edit=${d.id}`, tag: `draft-${d.id}` }, undefined, { pcOnly: true });
         },
       });
     });
@@ -211,11 +186,11 @@ async function collect(now: number): Promise<Due[]> {
     for (const day of [today, addDays(today, 1)]) {
       const noon = zonedToUtc(day, '12:00', u.tz);
       if (u.drafts && near(noon)) {
-        out.push({ at: noon, key: `memos:${u.id}:${day}`, fire: () => pushTo(u.id, { title: '📋 メモがたまっています', body: `貼ったままのメモが${u.drafts}枚あります。見ておきますか？`, url: '/?memos=1', tag: `memos-${day}` }) });
+        out.push({ at: noon, key: `memos:${u.id}:${day}`, fire: () => pushTo(u.id, { title: 'メモがたまっています', body: `貼ったままのメモが${u.drafts}枚あります。見ておきますか？`, url: '/?memos=1', tag: `memos-${day}` }, undefined, { pcOnly: true }) });
       }
       const eve = zonedToUtc(day, '20:00', u.tz);
       if (!u.review_skip && near(eve)) {
-        out.push({ at: eve, key: `review:${u.id}:${day}`, fire: () => pushTo(u.id, { title: '🌙 今日もおつかれさまでした', body: '今日の振り返りを見ますか？', url: '/?review=1', tag: `review-${day}` }) });
+        out.push({ at: eve, key: `review:${u.id}:${day}`, fire: () => pushTo(u.id, { title: '今日もおつかれさまでした', body: '今日の振り返りを見ますか？', url: '/?review=1', tag: `review-${day}` }, undefined, { pcOnly: true }) });
       }
     }
   }
@@ -230,7 +205,7 @@ async function collect(now: number): Promise<Due[]> {
       if (!c.weekdays.includes(weekday(day))) continue;
       const at = zonedToUtc(day, c.show_at, c.tz);
       if (!near(at)) continue;
-      out.push({ at, key: `check:${c.id}:${day}`, fire: () => pushTo(c.user_id, { title: '✅ リスト', body: `「${c.name}」を確認しましょう`, url: `/?checklist=${c.id}`, tag: `check-${c.id}` }) });
+      out.push({ at, key: `check:${c.id}:${day}`, fire: () => pushTo(c.user_id, { title: 'リスト', body: `「${c.name}」を確認しましょう`, url: `/?checklist=${c.id}`, tag: `check-${c.id}` }) });
     }
   }
   return out;

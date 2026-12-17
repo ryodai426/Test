@@ -180,6 +180,8 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   auth       text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- スマホの端末か（パソコンだけに送る通知のため）。NULL は前に登録した端末
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS mobile boolean;
 
 -- 同じリマインドを二重に送らないための記録
 CREATE TABLE IF NOT EXISTS sent_reminders (
