@@ -108,13 +108,16 @@ export const REMINDER_LABELS: Record<string, string> = {
 /** 入力画面で選べる通知。時間ちょうどは選ばなくても、時刻のある予定すべてで自動で鳴らす（1時間前・10分前は前に入れた予定だけ） */
 export const REMINDER_CHOICES = ['eve', '30', '5'];
 
-/** 種類を選ぶだけで、通知のタイミングが自動で決まる（入力の手間を減らす） */
+/**
+ * 種類を選ぶだけで、通知のタイミングが自動で決まる（入力の手間を減らす）。
+ * 2026-12-17 本人：新しい予定は、30分前と5分前の通知を最初からオンにする（買い物は時刻を持たないので除く）
+ */
 export const KIND_PRESETS: Record<string, { label: string; icon: string; reminders: string[] }> = {
-  general: { label: '一般', icon: '📝', reminders: [] },
+  general: { label: '一般', icon: '📝', reminders: ['30', '5'] },
   meeting: { label: '会議', icon: '👥', reminders: ['30', '5'] },
-  duty: { label: '当番', icon: '🌅', reminders: ['eve', '30'] },
+  duty: { label: '当番', icon: '🌅', reminders: ['eve', '30', '5'] },
   shopping: { label: '買い物', icon: '🛒', reminders: [] },
-  reminder: { label: 'リマインダー', icon: '⏰', reminders: [] },
+  reminder: { label: 'リマインダー', icon: '⏰', reminders: ['30', '5'] },
 };
 
 /** タイトルが空の予定の呼び名：自分たちで足した種類ならその名前、一般なら「予定」、ほかは種類の名前 */
