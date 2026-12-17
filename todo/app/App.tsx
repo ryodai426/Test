@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays, DRAFT_STEPS, occursOn, reminderMessage, reminderTimes, KIND_PRESETS } from '@/lib/time';
-import { api, ApiError, asksMe, followupOf, isDemo, isFor, sw, localToday, occurrences, taskColor, titleOf, groupColor, type Checklist, type Occ, type State, type Task } from './lib';
+import { api, ApiError, isDemo, isFor, sw, localToday, occurrences, taskColor, titleOf, groupColor, type Checklist, type Occ, type State, type Task } from './lib';
 import Login from './components/Login';
 import Icon, { Logo, Scene } from './components/Icon';
 import Emoji, { EmojiText } from './components/Emoji';
@@ -15,7 +15,7 @@ import { DayView, MonthView, WeekView, periodLabel } from './components/Calendar
 import TaskEditor, { type EditorInit } from './components/TaskEditor';
 import { ConfirmHost } from './confirm';
 import {
-  ChecklistPanel, FullChecklist, GroupDrawer, MembersPanel, NoticePanel, SettingsPanel, checklistDue,
+  ChecklistPanel, FullChecklist, GroupDrawer, MembersPanel, NoticePanel, SettingsPanel, checklistDue, currentPushSub,
 } from './components/Panels';
 
 type View = 'day' | 'week' | 'month';
@@ -93,6 +93,11 @@ export default function App() {
   const inAppRef = useRef(true);
   inAppRef.current = inApp;
   useEffect(() => { setInAppState(LS.get('inapp-notify') !== '0'); }, []);
+  // この端末の通知の登録を、開いたときに送り直す（スマホかパソコンかをサーバーに覚えさせる。パソコンだけに送る通知のため）
+  useEffect(() => {
+    if (!state?.me || isDemo()) return;
+    currentPushSub().then(s => { if (s) api('push/subscribe', 'POST', { subscription: s.toJSON() }).catch(() => {}); });
+  }, [state?.me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const setInApp = (on: boolean) => { setInAppState(on); LS.set('inapp-notify', on ? '1' : '0'); if (!on) { setStickies([]); setBanner(null); setConfirms([]); } };
 
   const notify = useCallback((m: string) => {
@@ -287,34 +292,9 @@ export default function App() {
         });
       }
     };
-    // 終わる時間から30分たっても完了していない予定に「完了しましたか？」（まだ → 15分後にもう一度、保留 → もう聞かない）
-    const checkDone = () => {
-      const s = stateRef.current;
-      if (!s) return;
-      const now = Date.now();
-      const td = localToday();
-      const doneSet = new Set(s.done.map(d => d.task_id + '|' + d.occ_date));
-      if (!inAppRef.current) return;
-      for (const t of s.tasks) {
-        if (t.status !== 'ready' || !t.time || t.kind === 'shopping' || !asksMe(t, s) || !occursOn(t, td)) continue;
-        if (t.repeat ? doneSet.has(t.id + '|' + td) : t.done_at) continue;
-        const [y, mo, d] = td.split('-').map(Number);
-        const [h, mi] = t.time.split(':').map(Number);
-        const endAt = new Date(y, mo - 1, d, h, mi).getTime() + Math.max(20, t.duration_min) * 60000;
-        if (new Date(endAt).getDate() !== d) continue; // 日をまたぐ予定は対象外
-        if (now < endAt + 30 * 60000) continue;
-        const f = followupOf(s, t.id, td);
-        if (f?.state === 'held') continue;
-        if (f?.state === 'snoozed' && f.next_at && new Date(f.next_at).getTime() > now) continue;
-        const key = `asked:${t.id}:${td}:${f?.snooze_count || 0}`;
-        if (LS.get(key)) continue;
-        LS.set(key, '1');
-        enqueueConfirm(t.id, td);
-      }
-    };
+    // 「完了しましたか？」は聞かない（2026-12-17 本人：これからやる予定の通知だけにする）
     check();
-    checkDone();
-    const id = setInterval(() => { check(); checkDone(); }, 15000);
+    const id = setInterval(check, 15000);
     return () => clearInterval(id);
   }, [state === null]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -737,12 +737,14 @@ route('POST', 'notifications/read', async ({ body }) => {
   return { ok: true };
 });
 
-route('POST', 'push/subscribe', async ({ body }) => {
+route('POST', 'push/subscribe', async ({ req, body }) => {
   const u = await requireUser();
   const s = body.subscription;
   if (!s?.endpoint || !s?.keys?.p256dh || !s?.keys?.auth) throw bad('購読情報が不正です');
-  await q(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth) VALUES ($1,$2,$3,$4)
-           ON CONFLICT (endpoint) DO UPDATE SET user_id = $2, p256dh = $3, auth = $4`, [s.endpoint, u.id, s.keys.p256dh, s.keys.auth]);
+  // スマホかどうか（パソコンだけに送る通知のため。lib/notify.ts の pushTo）
+  const mobile = /iPhone|iPad|iPod|Android|Mobile/i.test(req.headers.get('user-agent') || '');
+  await q(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, mobile) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (endpoint) DO UPDATE SET user_id = $2, p256dh = $3, auth = $4, mobile = $5`, [s.endpoint, u.id, s.keys.p256dh, s.keys.auth, mobile]);
   return { ok: true };
 });
 
@@ -757,7 +759,7 @@ route('POST', 'push/test', async () => {
   const problem = vapidProblem();
   if (problem) throw bad('サーバーの通知の鍵：' + problem);
   const errors: string[] = [];
-  const n = await pushTo(u.id, { title: '🔔 テスト通知', body: 'この端末に通知が届きました', url: '/' }, errors);
+  const n = await pushTo(u.id, { title: 'テスト通知', body: 'この端末に通知が届きました', url: '/' }, errors);
   const subs = await one<{ n: number }>('SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id = $1', [u.id]);
   return { sent: n, devices: subs?.n ?? 0, error: errors[0] || null };
 });
