@@ -6,7 +6,7 @@ const r = await build({
   entryPoints: ['demo/entry.tsx'],
   bundle: true, minify: true, write: false, format: 'iife', target: 'es2020',
   jsx: 'automatic', alias: { '@': '.' },
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', 'process.env.NEXT_PUBLIC_BUILD': '"demo"' },
   logLevel: 'error',
 });
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
