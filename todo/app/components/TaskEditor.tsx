@@ -279,7 +279,7 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
               {slots.map(sl => (
                 <button key={sl.s.step_id} className={'wu-slot' + (wuStepId === sl.s.step_id ? ' on' : '')} style={{ ['--c' as string]: sl.s.color }} onClick={() => applySlot(sl)}>
                   <span className="wu-when">{fmtJpDate(sl.day)} {sl.start}〜{sl.end}</span>
-                  <span className="wu-what"><b>{sl.s.label}</b>・{sl.s.job_title}</span>
+                  <span className="wu-what"><b>{sl.s.label}</b>・{sl.s.parent_title && <span className="wu-parent">{sl.s.parent_title} › </span>}{sl.s.job_title}</span>
                   {(sl.s.urgency === 'urgent' || sl.s.important) && <span className="wu-tag">{sl.s.urgency === 'urgent' ? '急ぎ' : '重要'}</span>}
                 </button>
               ))}
@@ -305,8 +305,8 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
                 <div className="sheet-body">
                   <button className={'wu-pick' + (!wuStepId ? ' on' : '')} onClick={() => { setWuStepId(null); setWuJobId(null); setPickWu(false); }}>なし</button>
                   {wu.jobs.map(j => (
-                    <div key={j.id} className="wu-job" style={{ ['--c' as string]: j.color }}>
-                      <div className="wu-job-title">{j.title}<span className="wu-pct">{j.pct}%</span></div>
+                    <div key={j.id} className={'wu-job' + (j.parent_id ? ' kid' : '')} style={{ ['--c' as string]: j.color }}>
+                      <div className="wu-job-title">{j.parent_id && <span className="wu-kid">子</span>}{j.title}<span className="wu-pct">{j.pct}%</span></div>
                       {j.steps.filter(x => !x.wait).map(st => (
                         <button key={st.id} className={'wu-pick' + (wuStepId === st.id ? ' on' : '')} onClick={() => {
                           setWuStepId(st.id); setWuJobId(j.id); setPickWu(false);
