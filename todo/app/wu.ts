@@ -6,8 +6,9 @@ import { addDays, weekday } from '@/lib/time';
 import { api, fromMin, localToday, occurrences, toMin, type State } from './lib';
 
 export type WuStep = { id: string; label: string; minutes: number; wait: boolean };
-export type WuJob = { id: string; title: string; color: string; due: string | null; pct: number; steps: WuStep[] };
-export type WuSuggest = { job_id: string; job_title: string; color: string; due: string | null; important: boolean; urgency: 'urgent' | 'near' | 'calm'; step_id: string; label: string; minutes: number; reason: string | null };
+/** parent_id：WORK UP の子チケットなら親の id（一覧は親 → その子の順） */
+export type WuJob = { id: string; title: string; color: string; due: string | null; pct: number; steps: WuStep[]; parent_id?: string | null };
+export type WuSuggest = { job_id: string; job_title: string; color: string; due: string | null; important: boolean; urgency: 'urgent' | 'near' | 'calm'; step_id: string; label: string; minutes: number; reason: string | null; parent_title?: string | null };
 export type WuLinkInfo = { step_id: string; yo_task_id: string; label: string; done: boolean; job_title: string; job_color: string | null; pct: number };
 export type WuData = { linked: boolean; name?: string; jobs: WuJob[]; suggest: WuSuggest[]; links: WuLinkInfo[]; error?: string; synced?: number };
 
