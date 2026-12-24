@@ -7,7 +7,7 @@ import { act, isTmp, tmpId, P } from '../store';
 import { confirmDelete, hasSkippedConfirms, resetSkippedConfirms } from '../confirm';
 import Emoji, { EmojiText } from './Emoji';
 import { sw, isFor, api, fmtJpDate, hhmm, localDateOf, localToday, groupColor, GROUP_COLORS, type Checklist, type Group, type State, type Task } from '../lib';
-import { clearWuCache } from '../wu';
+import { clearWuCache, useWu } from '../wu';
 
 function Sheet({ title, icon, onClose, children, foot, side = true }: { title: string; icon?: string; onClose: () => void; children: React.ReactNode; foot?: React.ReactNode; side?: boolean }) {
   return (
@@ -435,6 +435,7 @@ export function SettingsPanel({ state, onClose, notify, reload, onReview }: {
  * WORK UP の「設定 → わすれないYO と連携」に出る6桁と、WORK UP の URL を入れてつなぐ
  */
 function WuSettings({ state, notify, reload }: { state: State; notify: (m: string) => void; reload: () => Promise<void> | void }) {
+  const wu = useWu(!!state.me?.wu);
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState('');
   const [code, setCode] = useState('');
@@ -462,6 +463,7 @@ function WuSettings({ state, notify, reload }: { state: State; notify: (m: strin
       <>
         <div className="label">WORK UP と連携</div>
         <div className="li"><span className="grow">連携中</span><button className="btn" onClick={disconnect}>外す</button></div>
+        {wu?.error && <div className="small err">{wu.error}</div>}
       </>
     );
   }

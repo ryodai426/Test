@@ -5,7 +5,7 @@ import { consumeLinkCode, createSession, currentUser, destroySession, issueLinkC
 import { loadState } from '@/lib/state';
 import { pushEnabled, pushTo, runDueReminders, vapid, vapidProblem } from '@/lib/notify';
 import { KIND_PRESETS, nowIn, titleOr } from '@/lib/time';
-import { cleanWuUrl, redeemWu, clearWu, dateText, uuidOrNull, wuCall, wuLink, wuStep, zonedIso } from '@/lib/wu';
+import { cleanWuUrl, redeemWu, WU_PROTECTED, clearWu, dateText, uuidOrNull, wuCall, wuLink, wuStep, zonedIso } from '@/lib/wu';
 
 export const dynamic = 'force-dynamic';
 
@@ -247,7 +247,14 @@ route('GET', 'wu/data', async ({ url }) => {
   try {
     d = await wuCall(link, `link/data${day && DATE.test(day) ? `?today=${day}` : ''}`);
   } catch (e: any) {
-    return { linked: true, error: e?.status === 401 ? 'WORK UP 側で連携が外れています。設定からつなぎ直してください' : 'WORK UP につながりませんでした', name: link.wu_name, jobs: [], suggest: [], links: [] };
+    // どこで止まったかが分かる文にする（設定で外して、WORK UP の「URL とコードをコピー」を貼ってつなぎ直せば直るもの）
+    const host = new URL(link.wu_url).host;
+    const error = e?.status === 401 ? 'WORK UP 側で連携が外れています。設定で外して、WORK UP の「URL とコードをコピー」を貼ってつなぎ直してください'
+      : e?.status === WU_PROTECTED ? `WORK UP の URL（${host}）に Vercel の保護がかかっています。設定で外して、WORK UP の「URL とコードをコピー」を貼ってつなぎ直してください`
+      : e?.name === 'TimeoutError' ? 'WORK UP の返事がありません。少し待ってから開き直してください'
+      : `WORK UP につながりませんでした（${host}・${e?.status || e?.cause?.code || e?.name || '不明'}）`;
+    console.error('WORK UP の取得に失敗', link.wu_url, e?.status, e?.message);
+    return { linked: true, error, name: link.wu_name, jobs: [], suggest: [], links: [] };
   }
   let synced = 0;
   for (const l of d.linked || []) {
