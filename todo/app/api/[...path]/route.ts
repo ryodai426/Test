@@ -252,6 +252,7 @@ route('GET', 'wu/data', async ({ url }) => {
     const error = e?.status === 401 ? 'WORK UP 側で連携が外れています。設定で外して、WORK UP の「URL とコードをコピー」を貼ってつなぎ直してください'
       : e?.status === WU_PROTECTED ? `WORK UP の URL（${host}）に Vercel の保護がかかっています。設定で外して、WORK UP の「URL とコードをコピー」を貼ってつなぎ直してください`
       : e?.name === 'TimeoutError' ? 'WORK UP の返事がありません。少し待ってから開き直してください'
+      : e?.status >= 500 && e?.message ? `${e.message}（${host}）`
       : `WORK UP につながりませんでした（${host}・${e?.status || e?.cause?.code || e?.name || '不明'}）`;
     console.error('WORK UP の取得に失敗', link.wu_url, e?.status, e?.message);
     return { linked: true, error, name: link.wu_name, jobs: [], suggest: [], links: [] };
