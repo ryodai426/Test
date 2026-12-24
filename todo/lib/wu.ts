@@ -19,15 +19,55 @@ export function cleanWuUrl(v: unknown): string | null {
   } catch { return null; }
 }
 
-/** WORK UP の連携の入口を呼ぶ（8秒で諦める） */
-export async function wuCall<T = any>(link: Pick<WuLink, 'wu_url' | 'token'>, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${link.wu_url}/api/${path}`, {
+/**
+ * 6桁を WORK UP に送って連携トークンをもらう。つながらないときは、どこで止まったかが分かる文で失敗する
+ * （よくある原因：Vercel の保護がかかった URL・別のサイトの URL・打ち間違い・コードの期限切れ）
+ */
+export async function redeemWu(url: string, code: string): Promise<{ token: string; name: string; url: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${url}/api/link/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(8000), cache: 'no-store' });
+  } catch (e: any) {
+    const c = e?.cause?.code || e?.name;
+    if (c === 'ENOTFOUND' || c === 'EAI_AGAIN') throw new Error(`${new URL(url).host} が見つかりません。WORK UP をブラウザで開いたときのアドレスを入れてください`);
+    if (c === 'TimeoutError' || c === 'AbortError') throw new Error('WORK UP が応答しません。少し待ってからもう一度お試しください');
+    throw new Error('WORK UP とつながりませんでした。URL を確かめてください');
+  }
+  const text = await res.text();
+  let data: any = null;
+  try { data = JSON.parse(text); } catch { /* JSON でない＝WORK UP の入口ではない */ }
+  // 転送されたら、転送先（本当の入口）を覚える。転送のたびに連携の鍵が外れるため（下の wuCall）
+  if (res.ok && data?.token) return { token: String(data.token), name: String(data.name || ''), url: cleanWuUrl(res.url) || url };
+  // Vercel の保護（ログインの画面）に当たった
+  if ((res.status === 401 || res.status === 403) && !data?.error) {
+    throw new Error('この URL は Vercel の保護がかかっています。WORK UP の設定にある URL（「URL とコードをコピー」）を貼ってください');
+  }
+  if (data?.error) throw new Error(`WORK UP：${data.error}`);
+  throw new Error(`この URL に WORK UP が見つかりません（${res.status}）。WORK UP の設定にある URL を貼ってください`);
+}
+
+/**
+ * WORK UP の連携の入口を呼ぶ（8秒で諦める）。
+ * WORK UP の URL が別のアドレスへ転送されると、fetch は連携の鍵（Authorization）を外して送るので、WORK UP には「連携が外れている」と見える。
+ * そこで転送は自分で1回だけたどり、鍵を付け直す。たどった先は覚え直す（次からは転送されない）
+ */
+export async function wuCall<T = any>(link: Pick<WuLink, 'wu_url' | 'token'> & { user_id?: string }, path: string, body?: unknown): Promise<T> {
+  const send = (base: string) => fetch(`${base}/api/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: `Bearer ${link.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
     cache: 'no-store',
+    redirect: 'manual',
   });
+  let res = await send(link.wu_url);
+  if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+    const moved = cleanWuUrl(new URL(res.headers.get('location')!, link.wu_url).href);
+    if (moved && moved !== link.wu_url) {
+      res = await send(moved);
+      if (res.ok && link.user_id) await q('UPDATE wu_links SET wu_url = $2 WHERE user_id = $1', [link.user_id, moved]).catch(() => {});
+    }
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `WORK UP につながりませんでした（${res.status}）`), { status: res.status });
   return data as T;

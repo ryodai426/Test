@@ -5,7 +5,7 @@ import { consumeLinkCode, createSession, currentUser, destroySession, issueLinkC
 import { loadState } from '@/lib/state';
 import { pushEnabled, pushTo, runDueReminders, vapid, vapidProblem } from '@/lib/notify';
 import { KIND_PRESETS, nowIn, titleOr } from '@/lib/time';
-import { cleanWuUrl, clearWu, dateText, uuidOrNull, wuCall, wuLink, wuStep, zonedIso } from '@/lib/wu';
+import { cleanWuUrl, redeemWu, clearWu, dateText, uuidOrNull, wuCall, wuLink, wuStep, zonedIso } from '@/lib/wu';
 
 export const dynamic = 'force-dynamic';
 
@@ -217,19 +217,11 @@ route('POST', 'wu/connect', async ({ body }) => {
   if (!url) throw bad('WORK UP の URL を入れてください（例：work-up-xxx.vercel.app）');
   const code = String(body.code || '').replace(/\D/g, '');
   if (code.length !== 6) throw bad('6桁のコードを入れてください');
-  let r: { token: string; name: string };
-  try {
-    const res = await fetch(`${url}/api/link/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(8000) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.token) throw bad(data.error || 'WORK UP とつながりませんでした。URL とコードを確かめてください');
-    r = data;
-  } catch (e) {
-    if (e instanceof HttpError) throw e;
-    throw bad('WORK UP とつながりませんでした。URL を確かめてください');
-  }
+  let r: { token: string; name: string; url: string };
+  try { r = await redeemWu(url, code); } catch (e: any) { throw bad(e?.message || 'WORK UP とつながりませんでした'); }
   await q(`INSERT INTO wu_links (user_id, wu_url, token, wu_name) VALUES ($1, $2, $3, $4)
            ON CONFLICT (user_id) DO UPDATE SET wu_url = EXCLUDED.wu_url, token = EXCLUDED.token, wu_name = EXCLUDED.wu_name, created_at = now()`,
-    [u.id, url, r.token, str(r.name, 30)]);
+    [u.id, r.url, r.token, str(r.name, 30)]);
   return { ok: true, name: r.name };
 });
 

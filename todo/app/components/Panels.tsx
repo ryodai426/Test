@@ -469,8 +469,13 @@ function WuSettings({ state, notify, reload }: { state: State; notify: (m: strin
   return (
     <>
       <div className="label">WORK UP と連携</div>
-      <div className="small muted" style={{ marginBottom: 8 }}>WORK UP の「設定 → わすれないYO と連携」に出る6桁を入力</div>
-      <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="WORK UP の URL（例：work-up-xxx.vercel.app）" autoCapitalize="off" />
+      <div className="small muted" style={{ marginBottom: 8 }}>WORK UP の「設定 → わすれないYO と連携」の「URL とコードをコピー」を貼る</div>
+      <input type="url" value={url} onChange={e => {
+        // WORK UP の「URL とコードをコピー」を貼ったら、URL と6桁に分ける
+        const v = e.target.value;
+        const m = v.match(/^\s*(\S+)\s+(\d{6})\s*$/);
+        if (m) { setUrl(m[1]); setCode(m[2]); } else setUrl(v);
+      }} placeholder="WORK UP の URL（例：work-up-xxx.vercel.app）" autoCapitalize="off" />
       <input type="text" inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} placeholder="6桁のコード" maxLength={6} style={{ marginTop: 8 }} />
       {err && <div className="small err" style={{ marginTop: 6 }}>{err}</div>}
       <button className="btn primary block" style={{ marginTop: 8 }} disabled={busy || !url.trim() || code.replace(/\D/g, '').length !== 6} onClick={connect}>つなぐ</button>
