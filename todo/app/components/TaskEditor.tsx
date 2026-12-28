@@ -76,10 +76,10 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
     const l = wu.links.find(x => x.step_id === wuStepId);
     return l ? { label: l.label, job: l.job_title, pct: l.pct, color: l.job_color } : null;
   })();
-  const slots: Slot[] = linked && !t && wu ? fitSlots(state, wu.suggest) : [];
+  const slots: Slot[] = linked && !t && wu ? fitSlots(state, wu.suggest, new Date(), duration) : [];
   const applySlot = (sl: Slot) => {
     setTitle(`${sl.s.label}・${sl.s.job_title}`);
-    setDate(sl.day); setTime(sl.start); setDuration(sl.s.minutes);
+    setDate(sl.day); setTime(sl.start); // 長さは今のまま（業務の時間は、ここで決める）
     setWuStepId(sl.s.step_id); setWuJobId(sl.s.job_id);
   };
 
@@ -311,8 +311,7 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
                         <button key={st.id} className={'wu-pick' + (wuStepId === st.id ? ' on' : '')} onClick={() => {
                           setWuStepId(st.id); setWuJobId(j.id); setPickWu(false);
                           if (!title.trim()) setTitle(`${st.label}・${j.title}`);
-                          if (!t) setDuration(Math.max(15, Math.ceil(st.minutes / 15) * 15));
-                        }}>{st.label}<span className="muted small">{st.minutes}分</span></button>
+                        }}>{st.label}</button>
                       ))}
                     </div>
                   ))}
