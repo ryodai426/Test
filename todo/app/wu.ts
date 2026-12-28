@@ -5,10 +5,11 @@ import { useEffect, useState } from 'react';
 import { addDays, weekday } from '@/lib/time';
 import { api, fromMin, localToday, occurrences, toMin, type State } from './lib';
 
-export type WuStep = { id: string; label: string; minutes: number; wait: boolean };
+/** minutes：業務の時間は わすれないYO で決めるので、WORK UP は渡さない（null。前の WORK UP は数を渡す） */
+export type WuStep = { id: string; label: string; minutes: number | null; wait: boolean };
 /** parent_id：WORK UP の子チケットなら親の id（一覧は親 → その子の順） */
 export type WuJob = { id: string; title: string; color: string; due: string | null; pct: number; steps: WuStep[]; parent_id?: string | null };
-export type WuSuggest = { job_id: string; job_title: string; color: string; due: string | null; important: boolean; urgency: 'urgent' | 'near' | 'calm'; step_id: string; label: string; minutes: number; reason: string | null; parent_title?: string | null };
+export type WuSuggest = { job_id: string; job_title: string; color: string; due: string | null; important: boolean; urgency: 'urgent' | 'near' | 'calm'; step_id: string; label: string; minutes: number | null; reason: string | null; parent_title?: string | null };
 export type WuLinkInfo = { step_id: string; yo_task_id: string; label: string; done: boolean; job_title: string; job_color: string | null; pct: number };
 export type WuData = { linked: boolean; name?: string; jobs: WuJob[]; suggest: WuSuggest[]; links: WuLinkInfo[]; error?: string; synced?: number };
 
@@ -51,7 +52,7 @@ export type Slot = { s: WuSuggest; day: string; start: string; end: string };
  * おすすめのプロセスに、空き時間を当てはめる。今から先の平日の作業時間帯で、予定が入っていない一番早い枠（3週間先まで）。
  * 一番早い枠なので、期限より前に入る枠があればそれになる。3つのおすすめどうしも重ならないようにする
  */
-export function fitSlots(state: State, list: WuSuggest[], now = new Date()): Slot[] {
+export function fitSlots(state: State, list: WuSuggest[], now = new Date(), minutes = 60): Slot[] {
   const today = localToday();
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const busy = new Map<string, [number, number][]>();
@@ -65,7 +66,8 @@ export function fitSlots(state: State, list: WuSuggest[], now = new Date()): Slo
   };
   const out: Slot[] = [];
   for (const s of list) {
-    const need = Math.max(STEP, s.minutes);
+    // 長さは、この画面で選んでいる予定の長さ（WORK UP からは時間を受け取らない）
+    const need = Math.max(STEP, minutes);
     let found: Slot | null = null;
     for (let i = 0; i < 21 && !found; i++) {
       const day = addDays(today, i);
