@@ -72,7 +72,7 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
   const [pickWu, setPickWu] = useState(false);
   const wuInfo = (() => {
     if (!wuStepId || !wu) return null;
-    for (const j of wu.jobs) { const st = j.steps.find(x => x.id === wuStepId); if (st) return { label: st.label, job: j.title, pct: j.pct, color: j.color }; }
+    for (const j of wu.jobs) { const st = j.steps.find(x => x.id === wuStepId); if (st) return { label: st.whole ? 'このチケット' : st.label, job: j.title, pct: j.pct, color: j.color }; }
     const l = wu.links.find(x => x.step_id === wuStepId);
     return l ? { label: l.label, job: l.job_title, pct: l.pct, color: l.job_color } : null;
   })();
@@ -310,8 +310,8 @@ export default function TaskEditor({ state, init, onClose, onSaved, onRefresh }:
                       {j.steps.filter(x => !x.wait).map(st => (
                         <button key={st.id} className={'wu-pick' + (wuStepId === st.id ? ' on' : '')} onClick={() => {
                           setWuStepId(st.id); setWuJobId(j.id); setPickWu(false);
-                          if (!title.trim()) setTitle(`${st.label}・${j.title}`);
-                        }}>{st.label}</button>
+                          if (!title.trim()) setTitle(st.whole ? j.title : `${st.label}・${j.title}`);
+                        }}>{st.whole ? 'このチケット' : st.label}</button>
                       ))}
                     </div>
                   ))}

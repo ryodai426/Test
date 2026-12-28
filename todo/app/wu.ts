@@ -6,7 +6,7 @@ import { addDays, weekday } from '@/lib/time';
 import { api, fromMin, localToday, occurrences, toMin, type State } from './lib';
 
 /** minutes：業務の時間は わすれないYO で決めるので、WORK UP は渡さない（null。前の WORK UP は数を渡す） */
-export type WuStep = { id: string; label: string; minutes: number | null; wait: boolean };
+export type WuStep = { id: string; label: string; minutes: number | null; wait: boolean; whole?: boolean };
 /** parent_id：WORK UP の子チケットなら親の id（一覧は親 → その子の順） */
 export type WuJob = { id: string; title: string; color: string; due: string | null; pct: number; steps: WuStep[]; parent_id?: string | null };
 export type WuSuggest = { job_id: string; job_title: string; color: string; due: string | null; important: boolean; urgency: 'urgent' | 'near' | 'calm'; step_id: string; label: string; minutes: number | null; reason: string | null; parent_title?: string | null };
